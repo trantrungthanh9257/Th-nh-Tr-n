@@ -1,13 +1,13 @@
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-# Lấy dự báo thời tiết Hà Nội hôm nay từ Open-Meteo (miễn phí, không cần API key)
-URL = (
+OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude=21.0285&longitude=105.8542"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
@@ -15,6 +15,7 @@ URL = (
     "precipitation_probability_max,wind_speed_10m_max"
     "&timezone=Asia%2FBangkok&forecast_days=1"
 )
+WTTR_URL = "https://wttr.in/Hanoi?format=j1"
 
 WEATHER_DESC = {
     0: "Trời quang, nắng đẹp ☀️",
@@ -36,6 +37,19 @@ WEATHER_DESC = {
     96: "Dông kèm mưa đá ⛈️",
 }
 
+def fetch_json(url: str, retries: int = 3, timeout: int = 30) -> dict:
+    last_err = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "HanoiWeatherBot/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            last_err = e
+            if i < retries - 1:
+                time.sleep(3)
+    raise last_err
+
 def suggest_clothes(t_min: float, t_max: float, rain_prob: float, wind: float) -> str:
     tips = []
     if t_min < 14:
@@ -55,29 +69,41 @@ def suggest_clothes(t_min: float, t_max: float, rain_prob: float, wind: float) -
         tips.append("💨 Gió khá mạnh — nên mặc áo chắn gió.")
     return "\n".join(tips)
 
-with urllib.request.urlopen(URL, timeout=15) as resp:
-    data = json.loads(resp.read().decode("utf-8"))["daily"]
+def build_message() -> str:
+    try:
+        data = fetch_json(OPEN_METEO_URL)["daily"]
+        code = data["weather_code"][0]
+        t_min = data["temperature_2m_min"][0]
+        t_max = data["temperature_2m_max"][0]
+        feel_min = data["apparent_temperature_min"][0]
+        feel_max = data["apparent_temperature_max"][0]
+        rain_prob = data["precipitation_probability_max"][0]
+        wind = data["wind_speed_10m_max"][0]
+        desc = WEATHER_DESC.get(code, f"Mã thời tiết {code}")
+    except Exception:
+        # Dự phòng nếu Open-Meteo bị nghẽn mạng
+        w = fetch_json(WTTR_URL)
+        today = w["weather"][0]
+        cur = w["current_condition"][0]
+        t_min = float(today["mintempC"])
+        t_max = float(today["maxtempC"])
+        feel_min = float(cur["FeelsLikeC"])
+        feel_max = t_max
+        rain_prob = max(float(h.get("chanceofrain", 0)) for h in today["hourly"])
+        wind = float(cur["windspeedKmph"])
+        desc = cur["weatherDesc"][0]["value"]
 
-code = data["weather_code"][0]
-t_min = data["temperature_2m_min"][0]
-t_max = data["temperature_2m_max"][0]
-feel_min = data["apparent_temperature_min"][0]
-feel_max = data["apparent_temperature_max"][0]
-rain_prob = data["precipitation_probability_max"][0]
-wind = data["wind_speed_10m_max"][0]
+    advice = suggest_clothes(t_min, t_max, rain_prob, wind)
+    return (
+        f"🌅 <b>Chào buổi sáng! Thời tiết Hà Nội hôm nay</b>\n\n"
+        f"• Trạng thái: {desc}\n"
+        f"• Nhiệt độ: <b>{t_min:.0f}°C – {t_max:.0f}°C</b> (cảm giác {feel_min:.0f}°C – {feel_max:.0f}°C)\n"
+        f"• Xác suất mưa: <b>{rain_prob:.0f}%</b>\n"
+        f"• Gió tối đa: {wind:.0f} km/h\n\n"
+        f"👔 <b>Gợi ý quần áo:</b>\n{advice}"
+    )
 
-desc = WEATHER_DESC.get(code, f"Mã thời tiết {code}")
-advice = suggest_clothes(t_min, t_max, rain_prob, wind)
-
-message = (
-    f"🌅 <b>Chào buổi sáng! Thời tiết Hà Nội hôm nay</b>\n\n"
-    f"• Trạng thái: {desc}\n"
-    f"• Nhiệt độ: <b>{t_min:.0f}°C – {t_max:.0f}°C</b> (cảm giác {feel_min:.0f}°C – {feel_max:.0f}°C)\n"
-    f"• Xác suất mưa: <b>{rain_prob:.0f}%</b>\n"
-    f"• Gió tối đa: {wind:.0f} km/h\n\n"
-    f"👔 <b>Gợi ý quần áo:</b>\n{advice}"
-)
-
+message = build_message()
 tg_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 payload = urllib.parse.urlencode({
     "chat_id": CHAT_ID,
@@ -86,5 +112,5 @@ payload = urllib.parse.urlencode({
 }).encode("utf-8")
 
 req = urllib.request.Request(tg_url, data=payload, method="POST")
-with urllib.request.urlopen(req, timeout=15) as resp:
+with urllib.request.urlopen(req, timeout=30) as resp:
     print("Sent:", resp.status)

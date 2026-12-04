@@ -2,9 +2,8 @@ name: Hanoi Morning Weather
 
 on:
   schedule:
-    # 23:00 UTC = 06:00 sáng giờ Việt Nam (UTC+7)
-    # Đặt 22:50 UTC (05:50 sáng VN) để trừ hao độ trễ hàng đợi của GitHub
-    - cron: "50 22 * * *"
+    # 21:30 UTC = 04:30 sáng giờ Việt Nam (UTC+7)
+    - cron: "30 21 * * *"
   workflow_dispatch: # Cho phép bấm chạy thử thủ công bất kỳ lúc nào
 
 jobs:
